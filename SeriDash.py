@@ -8,13 +8,8 @@ import string
 import os
 from datetime import datetime
 from threading import Thread, Event, Lock
-from queue import Queue, Full, Empty
 
 from Logger import Logs
-
-# Maximum number of entries retained in the in-memory queue. Prevents
-# unbounded memory growth when the consumer (stats) never drains it.
-MAX_QUEUE_SIZE = 10000
 
 
 
@@ -39,8 +34,7 @@ class Terminal_Viewer:
         self.common_baud_rates = [
             9600, 9700, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 500000, 1000000
         ]
-        # Running total of entries received, tracked separately from the
-        # queue (which is bounded) so stats stay accurate over long sessions.
+        # Running total of entries received, used for stats reporting.
         self._entry_count = 0
         self._count_lock = Lock()
         self.log_terminal.LogEngine("Logs_Terminal", "Terminal_Viewer")
@@ -109,19 +103,7 @@ class Terminal_Viewer:
             except Exception:
                 return None
 
-    def _enqueue(self, queue, entry):
-        """Add an entry to a bounded queue, dropping the oldest if full."""
-        try:
-            queue.put_nowait(entry)
-        except Full:
-            try:
-                queue.get_nowait()  # drop oldest to make room
-                queue.put_nowait(entry)
-            except (Empty, Full):
-                pass
-
-
-    def read_serial_data(self, ser, pause_flag, queue, log_file, stop_event):
+    def read_serial_data(self, ser, pause_flag, log_file, stop_event):
         while not stop_event.is_set():
             if not pause_flag.is_set():
                 time.sleep(0.1)
@@ -157,7 +139,6 @@ class Terminal_Viewer:
                     log_file.flush()
                     with self._count_lock:
                         self._entry_count += 1
-                    self._enqueue(queue, entry)
             else:
                 # No data available: sleep briefly to avoid a busy CPU loop.
                 time.sleep(0.05)
@@ -262,11 +243,10 @@ class Terminal_Viewer:
                 pause_flag.clear()  # Start paused
             else:
                 pause_flag.set()
-            message_queue = Queue(maxsize=MAX_QUEUE_SIZE)
             stop_event = Event()
             reader_thread = Thread(
                 target=self.read_serial_data,
-                args=(ser, pause_flag, message_queue, log_file, stop_event),
+                args=(ser, pause_flag, log_file, stop_event),
                 daemon=True
             )
             reader_thread.start()
@@ -309,10 +289,9 @@ class Terminal_Viewer:
 class TerminalDashboard(Terminal_Viewer):
     def __init__(self, _showtime=True):
         super().__init__(_showtime=_showtime)
-        self.queue = Queue(maxsize=MAX_QUEUE_SIZE)
         self.reader_thread = None
         self.pause_flag = Event()
-        self.pause_flag.clear()  # Start paused
+        self.pause_flag.set()  # Start streaming immediately
         self.ser = None
         self.stop_event = Event()  # <--- Fix added here
 
@@ -348,7 +327,7 @@ class TerminalDashboard(Terminal_Viewer):
             self.stop_event.clear()
             self.reader_thread = Thread(
                 target=self.read_serial_data,
-                args=(self.ser, self.pause_flag, self.queue, log_file, self.stop_event),
+                args=(self.ser, self.pause_flag, log_file, self.stop_event),
                 daemon=True
             )
 

@@ -6,16 +6,16 @@ A Python-based, cross-platform terminal interface for serial communication. Seri
 
 ## 🧩 How it works
 
-A background reader thread pulls bytes off the serial port, decodes each line, and fans the result out to the terminal, the log file, and a bounded in-memory queue. The interactive command loop stays responsive on the main thread and steers the reader (pause/resume/stop) while reporting stats.
+A background reader thread pulls bytes off the serial port, decodes each line, and fans the result out to the terminal and the log file while incrementing a running entry counter. The interactive command loop stays responsive on the main thread and steers the reader (pause/resume/stop) while reporting stats.
 
 ```mermaid
 flowchart LR
     SP["Serial Port<br/>(pyserial)"] -->|raw bytes| RT["Reader Thread<br/>read_serial_data()"]
-    RT -->|"decode + optional timestamp"| Q["Bounded Queue<br/>maxsize = 10000<br/>drops oldest when full"]
+    RT -->|"decode + optional timestamp"| CNT["Entry Counter<br/>_entry_count"]
     RT -->|print| TD["Terminal Display"]
     RT -->|"write + flush"| FL["File Logger<br/>logs/serial_log_*.txt"]
     CL["Command Loop<br/>pause · resume · stats<br/>toggle_time · exit · help"] -.->|"pause_flag / stop_event"| RT
-    Q -.->|stats count| CL
+    CNT -.->|stats count| CL
 ```
 
 <!--
@@ -31,7 +31,7 @@ and uncomment the line below to show it here:
 * 📝 **Real-time logging** to `logs/` with optional timestamps
 * 🧭 **Interactive dashboard** to control the stream (pause/resume, toggle timestamps, entry count, help, exit)
 * ⌨️ **CLI flags & environment variables** for non-interactive startup
-* 🧵 Multithreaded, non-blocking reader with a bounded in-memory buffer (no unbounded memory growth)
+* 🧵 Multithreaded, non-blocking reader that streams to the terminal and log file without blocking the command loop
 * 🛡️ Resilient parsing — malformed/partial/binary lines are skipped, and serial disconnects stop the reader cleanly
 
 ## 📦 Requirements
