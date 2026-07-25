@@ -4,6 +4,26 @@ A Python-based, cross-platform terminal interface for serial communication. Seri
 
 > This is a **terminal (CLI) tool**, not a web app. It reads whatever text your device sends over the serial port line-by-line — no fixed protocol is assumed, so it works with Arduino/ESP `Serial.println` output, IMU/sensor streams, GPS NMEA, or any other newline-delimited serial text.
 
+## 🧩 How it works
+
+A background reader thread pulls bytes off the serial port, decodes each line, and fans the result out to the terminal, the log file, and a bounded in-memory queue. The interactive command loop stays responsive on the main thread and steers the reader (pause/resume/stop) while reporting stats.
+
+```mermaid
+flowchart LR
+    SP["Serial Port<br/>(pyserial)"] -->|raw bytes| RT["Reader Thread<br/>read_serial_data()"]
+    RT -->|"decode + optional timestamp"| Q["Bounded Queue<br/>maxsize = 10000<br/>drops oldest when full"]
+    RT -->|print| TD["Terminal Display"]
+    RT -->|"write + flush"| FL["File Logger<br/>logs/serial_log_*.txt"]
+    CL["Command Loop<br/>pause · resume · stats<br/>toggle_time · exit · help"] -.->|"pause_flag / stop_event"| RT
+    Q -.->|stats count| CL
+```
+
+<!--
+📸 Screenshot slot — drop a dashboard capture at docs/screenshots/dashboard.png
+and uncomment the line below to show it here:
+![SeriDash dashboard in action](docs/screenshots/dashboard.png)
+-->
+
 ## ✨ Features
 
 * 🔌 **List and select serial ports** dynamically across platforms (Linux, Windows, macOS)
@@ -31,7 +51,7 @@ pip install -r requirements.txt
 ### Interactive (menu-driven)
 
 ```bash
-python SeriDash.py
+python3 SeriDash.py
 ```
 
 You'll be prompted to pick a serial port and baud rate, then dropped into the dashboard.
@@ -41,9 +61,9 @@ You'll be prompted to pick a serial port and baud rate, then dropped into the da
 Provide a port and/or baud to skip the prompts:
 
 ```bash
-python SeriDash.py --port /dev/ttyUSB0 --baud 115200
-python SeriDash.py -p COM3 -a            # auto-detect baud
-python SeriDash.py -p /dev/ttyACM0 --no-timestamp
+python3 SeriDash.py --port /dev/ttyUSB0 --baud 115200
+python3 SeriDash.py -p COM3 -a            # auto-detect baud
+python3 SeriDash.py -p /dev/ttyACM0 --no-timestamp
 ```
 
 | Flag              | Env var          | Description                                                       |
@@ -92,6 +112,7 @@ Internal application logs are written under `Logs_Terminal/` and `main.log`. All
 * `SeriDash.py` — main application (serial terminal + dashboard logic)
 * `Logger.py` — logging utility
 * `requirements.txt` — Python dependencies
+* `docs/screenshots/` — place UI screenshots here (referenced from this README)
 
 ## 🧯 Troubleshooting
 
