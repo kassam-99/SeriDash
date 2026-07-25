@@ -1,70 +1,108 @@
-# 🖥️ Terminal Serial Viewer & Dashboard
+# 🖥️ SeriDash — Terminal Serial Viewer & Dashboard
 
-A Python-based cross-platform terminal interface for serial communication. This tool enables users to list and select available serial ports, auto-detect or manually select baud rates, log serial data with timestamps, and interact via a command-line dashboard with advanced control features.
+A Python-based, cross-platform terminal interface for serial communication. SeriDash lets you list and select serial ports, auto-detect or choose a baud rate, log incoming serial data with timestamps, and control the live stream from an interactive command-line dashboard.
+
+> This is a **terminal (CLI) tool**, not a web app. It reads whatever text your device sends over the serial port line-by-line — no fixed protocol is assumed, so it works with Arduino/ESP `Serial.println` output, IMU/sensor streams, GPS NMEA, or any other newline-delimited serial text.
 
 ## ✨ Features
 
 * 🔌 **List and select serial ports** dynamically across platforms (Linux, Windows, macOS)
 * 🚀 **Auto-detect baud rates** from live data streams
-* 📝 **Real-time logging** with optional timestamps
-* 🧭 **Interactive dashboard** for controlling the data stream:
-
-  * Pause/resume data
-  * Toggle timestamps
-  * View real-time entry count
-  * Help and exit commands
-* 📁 **Organized log storage** in a dedicated `logs/` directory
-* 🧵 Multithreaded data reading to ensure non-blocking performance
+* 📝 **Real-time logging** to `logs/` with optional timestamps
+* 🧭 **Interactive dashboard** to control the stream (pause/resume, toggle timestamps, entry count, help, exit)
+* ⌨️ **CLI flags & environment variables** for non-interactive startup
+* 🧵 Multithreaded, non-blocking reader with a bounded in-memory buffer (no unbounded memory growth)
+* 🛡️ Resilient parsing — malformed/partial/binary lines are skipped, and serial disconnects stop the reader cleanly
 
 ## 📦 Requirements
 
 * Python 3.7+
-* `pyserial`
+* [`pyserial`](https://pypi.org/project/pyserial/)
 
-### Install required packages
+### Install
 
 ```bash
-pip install pyserial
+pip install -r requirements.txt
+# or:  pip install pyserial
 ```
 
 ## 🚀 Usage
 
-Run the program from the command line:
+### Interactive (menu-driven)
 
 ```bash
 python SeriDash.py
 ```
 
-### Main Menu Options
+You'll be prompted to pick a serial port and baud rate, then dropped into the dashboard.
 
-* **Start Serial Dashboard** – Launch the terminal UI and start monitoring.
-* **Exit** – Quit the application.
+### Non-interactive (CLI flags / env vars)
+
+Provide a port and/or baud to skip the prompts:
+
+```bash
+python SeriDash.py --port /dev/ttyUSB0 --baud 115200
+python SeriDash.py -p COM3 -a            # auto-detect baud
+python SeriDash.py -p /dev/ttyACM0 --no-timestamp
+```
+
+| Flag              | Env var          | Description                                                       |
+| ----------------- | ---------------- | ---------------------------------------------------------------- |
+| `-p`, `--port`    | `SERIDASH_PORT`  | Serial device, e.g. `/dev/ttyUSB0` or `COM3`                     |
+| `-b`, `--baud`    | `SERIDASH_BAUD`  | Baud rate, e.g. `115200`                                          |
+| `-a`, `--auto-detect` | —            | Auto-detect the baud rate instead of prompting                   |
+| `--no-timestamp`  | —                | Do not prefix log entries with a timestamp                       |
+
+If neither `--port` nor `--baud` is given, SeriDash starts the interactive main menu.
 
 ### 🧭 Dashboard Commands
 
 | Command       | Description                                  |
 | ------------- | -------------------------------------------- |
 | `pause`       | Pause the incoming serial data stream        |
-| `resume`      | Resume the data stream                       |
+| `resume`      | Resume the data stream                        |
 | `stats`       | Show the total number of received entries    |
 | `toggle_time` | Enable or disable timestamps in the output   |
 | `exit`        | Exit the dashboard and close the serial port |
 | `help`        | Display a list of available commands         |
 
-## 📂 Log Files
+## 📥 Expected serial format
 
-Logs are stored under the `logs/` directory in the following format:
+SeriDash treats the port as a stream of **newline-terminated (`\n` / `\r\n`) UTF-8 (or Latin-1) text lines**. Each decoded, printable line becomes one entry. There is no required field structure — for example, an IMU sketch printing:
+
+```
+ax,ay,az,gx,gy,gz
+0.01,-0.02,9.81,0.00,0.01,-0.01
+```
+
+works fine; SeriDash records each line verbatim. Non-printable/binary garbage (typically a baud mismatch) is skipped.
+
+## 📂 Log files
+
+Logs are written under `logs/` as:
 
 ```
 serial_log_<PORT>_<YYYYMMDD_HHMMSS>.txt
 ```
 
-## 🛠️ Project Structure
+Internal application logs are written under `Logs_Terminal/` and `main.log`. All of these are git-ignored.
 
-* `SeriDash.py` – Main application file with serial terminal logic
-* `Logger.py` – Logging utility 
+## 🛠️ Project structure
 
+* `SeriDash.py` — main application (serial terminal + dashboard logic)
+* `Logger.py` — logging utility
+* `requirements.txt` — Python dependencies
+
+## 🧯 Troubleshooting
+
+* **Permission denied on `/dev/ttyUSB0` (Linux):** add your user to the `dialout` group, then log out/in:
+  ```bash
+  sudo usermod -aG dialout $USER
+  ```
+* **No ports listed:** confirm the device is plugged in and the driver is loaded (`ls /dev/tty*` on Linux/macOS, Device Manager on Windows). A USB cable that is charge-only will not enumerate a port.
+* **Garbled / non-printable output:** the baud rate is almost certainly wrong. Try `--auto-detect`, or pick the baud your firmware uses (common values: 9600, 57600, 74880, 115200).
+* **Port busy / cannot open:** close any other program using the port (Arduino Serial Monitor, `screen`, `minicom`, another SeriDash instance).
 
 ## 📄 License
 
-This project is licensed under the MIT License. See `LICENSE` for more information.
+Released under the MIT License.

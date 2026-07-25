@@ -1,4 +1,5 @@
 
+import argparse
 import platform
 import time
 import serial
@@ -6,10 +7,14 @@ import serial.tools.list_ports
 import string
 import os
 from datetime import datetime
-from threading import Thread, Event
-from queue import Queue
+from threading import Thread, Event, Lock
+from queue import Queue, Full, Empty
 
 from Logger import Logs
+
+# Maximum number of entries retained in the in-memory queue. Prevents
+# unbounded memory growth when the consumer (stats) never drains it.
+MAX_QUEUE_SIZE = 10000
 
 
 
@@ -33,7 +38,11 @@ class Terminal_Viewer:
         # self.report_generator = Report_Generator()
         self.common_baud_rates = [
             9600, 9700, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 500000, 1000000
-        ]   
+        ]
+        # Running total of entries received, tracked separately from the
+        # queue (which is bounded) so stats stay accurate over long sessions.
+        self._entry_count = 0
+        self._count_lock = Lock()
         self.log_terminal.LogEngine("Logs_Terminal", "Terminal_Viewer")
         
     
@@ -97,17 +106,45 @@ class Terminal_Viewer:
                 if decoded and all(c in string.printable for c in decoded):
                     return decoded
                 return None
-            except:
+            except Exception:
                 return None
-    
- 
+
+    def _enqueue(self, queue, entry):
+        """Add an entry to a bounded queue, dropping the oldest if full."""
+        try:
+            queue.put_nowait(entry)
+        except Full:
+            try:
+                queue.get_nowait()  # drop oldest to make room
+                queue.put_nowait(entry)
+            except (Empty, Full):
+                pass
+
+
     def read_serial_data(self, ser, pause_flag, queue, log_file, stop_event):
         while not stop_event.is_set():
             if not pause_flag.is_set():
                 time.sleep(0.1)
                 continue
-            if ser.in_waiting > 0:
-                line = ser.readline()
+            try:
+                waiting = ser.in_waiting
+            except (OSError, serial.SerialException) as e:
+                self.log_terminal.print_and_log(
+                    f"[\u001b[31m!\u001b[0m] Serial port error, stopping reader: {e}",
+                    message_type="error"
+                )
+                stop_event.set()
+                break
+            if waiting > 0:
+                try:
+                    line = ser.readline()
+                except (OSError, serial.SerialException) as e:
+                    self.log_terminal.print_and_log(
+                        f"[\u001b[31m!\u001b[0m] Serial read error, stopping reader: {e}",
+                        message_type="error"
+                    )
+                    stop_event.set()
+                    break
                 decoded = self.safe_decode(line)
                 if decoded:
                     if self.showtime:
@@ -118,7 +155,12 @@ class Terminal_Viewer:
                     self.log_terminal.print_and_log(entry, message_type="info")
                     log_file.write(entry + "\n")
                     log_file.flush()
-                    queue.put(entry)
+                    with self._count_lock:
+                        self._entry_count += 1
+                    self._enqueue(queue, entry)
+            else:
+                # No data available: sleep briefly to avoid a busy CPU loop.
+                time.sleep(0.05)
  
 
 
@@ -135,6 +177,9 @@ class Terminal_Viewer:
                     if data:
                         try:
                             decoded = data.decode('ascii', errors='ignore')
+                            if not decoded:
+                                # All bytes were non-ASCII and dropped; wrong baud.
+                                continue
                             printable_ratio = sum(c in string.printable for c in decoded) / len(decoded)
                             if printable_ratio > 0.8:
                                 self.log_terminal.print_and_log(
@@ -211,16 +256,17 @@ class Terminal_Viewer:
             return
 
         log_filename = self.generate_log_filename(port)
-        with open(log_filename, "w") as log_file:
+        with open(log_filename, "w", encoding="utf-8") as log_file:
             pause_flag = Event()
             if _enable_pause_resume:
                 pause_flag.clear()  # Start paused
             else:
                 pause_flag.set()
-            message_queue = Queue()
+            message_queue = Queue(maxsize=MAX_QUEUE_SIZE)
+            stop_event = Event()
             reader_thread = Thread(
                 target=self.read_serial_data,
-                args=(ser, pause_flag, message_queue, log_file),
+                args=(ser, pause_flag, message_queue, log_file, stop_event),
                 daemon=True
             )
             reader_thread.start()
@@ -248,7 +294,11 @@ class Terminal_Viewer:
             except KeyboardInterrupt:
                 self.log_terminal.print_and_log("[\u001b[31m!\u001b[0m] Keyboard interrupt received.", message_type="error")
             finally:
-                ser.close()
+                stop_event.set()
+                if reader_thread.is_alive():
+                    reader_thread.join(timeout=2)
+                if ser.is_open:
+                    ser.close()
 
 
 
@@ -259,7 +309,7 @@ class Terminal_Viewer:
 class TerminalDashboard(Terminal_Viewer):
     def __init__(self, _showtime=True):
         super().__init__(_showtime=_showtime)
-        self.queue = Queue()
+        self.queue = Queue(maxsize=MAX_QUEUE_SIZE)
         self.reader_thread = None
         self.pause_flag = Event()
         self.pause_flag.clear()  # Start paused
@@ -268,30 +318,33 @@ class TerminalDashboard(Terminal_Viewer):
 
 
 
-    def start_dashboard(self):
-        ports = self.list_serial_ports()
-        if not ports:
-            self.log_terminal.print_and_log("[\u001b[31m!\u001b[0m] No serial ports found.", message_type="error")
-            return
+    def start_dashboard(self, port=None, baud_rate=None, autodetect=False):
+        if port is None:
+            ports = self.list_serial_ports()
+            if not ports:
+                self.log_terminal.print_and_log("[\u001b[31m!\u001b[0m] No serial ports found.", message_type="error")
+                return
+            port = self.choose_serial_port(ports)
+            if not port:
+                return
 
-        port = self.choose_serial_port(ports)
-        if not port:
-            return
-
-        autodetect = input("[\u001b[35m>\u001b[0m] Auto-detect baud rate? (y/n): ").strip().lower()
-        if autodetect == 'y':
-            baud_rate = self.detect_baud_rate(port)
-            if not baud_rate:
+        if baud_rate is None:
+            if not autodetect:
+                answer = input("[\u001b[35m>\u001b[0m] Auto-detect baud rate? (y/n): ").strip().lower()
+                autodetect = (answer == 'y')
+            if autodetect:
+                baud_rate = self.detect_baud_rate(port)
+                if not baud_rate:
+                    baud_rate = self.choose_baud_rate()
+            else:
                 baud_rate = self.choose_baud_rate()
-        else:
-            baud_rate = self.choose_baud_rate()
 
         self.ser = self.open_serial_port(port, baud_rate)
         if not self.ser:
             return
 
         log_filename = self.generate_log_filename(port)
-        with open(log_filename, "w") as log_file:
+        with open(log_filename, "w", encoding="utf-8") as log_file:
             self.stop_event.clear()
             self.reader_thread = Thread(
                 target=self.read_serial_data,
@@ -348,7 +401,8 @@ class TerminalDashboard(Terminal_Viewer):
         
 
     def display_stats(self):
-        count = self.queue.qsize()
+        with self._count_lock:
+            count = self._entry_count
         self.log_terminal.print_and_log(f"[\u001b[35m*\u001b[0m] Entries received: {count}", message_type="info")
 
 
@@ -382,7 +436,7 @@ class TerminalDashboard(Terminal_Viewer):
 
 
 
-def main_menu():
+def main_menu(showtime=True, autodetect=False):
     while True:
         print("\n[\u001b[35m*\u001b[0m] Main Menu:")
         print("[1] Start Serial Dashboard")
@@ -390,9 +444,9 @@ def main_menu():
         try:
             choice = input("[\u001b[35m>\u001b[0m] Enter your choice: ").strip()
             if choice == '1':
-                dashboard = TerminalDashboard()
+                dashboard = TerminalDashboard(_showtime=showtime)
                 try:
-                    dashboard.start_dashboard()
+                    dashboard.start_dashboard(autodetect=autodetect)
                 except KeyboardInterrupt:
                     dashboard.log_terminal.print_and_log(
                         "[\u001b[31m!\u001b[0m] Returning to main menu...", message_type="warning"
@@ -408,5 +462,54 @@ def main_menu():
             print("\n[\u001b[35m*\u001b[0m] Exiting...")
             break
 
+def _env_int(name):
+    value = os.environ.get(name)
+    try:
+        return int(value) if value else None
+    except ValueError:
+        return None
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        prog="SeriDash",
+        description="SeriDash - a cross-platform terminal serial-port viewer and dashboard."
+    )
+    parser.add_argument(
+        "-p", "--port", default=os.environ.get("SERIDASH_PORT"),
+        help="Serial port device, e.g. /dev/ttyUSB0 or COM3. "
+             "Defaults to $SERIDASH_PORT, or interactive selection if unset."
+    )
+    parser.add_argument(
+        "-b", "--baud", type=int, default=_env_int("SERIDASH_BAUD"),
+        help="Baud rate, e.g. 115200. Defaults to $SERIDASH_BAUD, "
+             "or prompt / auto-detect if unset."
+    )
+    parser.add_argument(
+        "-a", "--auto-detect", action="store_true",
+        help="Auto-detect the baud rate instead of prompting."
+    )
+    parser.add_argument(
+        "--no-timestamp", action="store_true",
+        help="Do not prefix log entries with a timestamp."
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    main_menu()
+    args = parse_args()
+    showtime = not args.no_timestamp
+    if args.port or args.baud:
+        dashboard = TerminalDashboard(_showtime=showtime)
+        try:
+            dashboard.start_dashboard(
+                port=args.port, baud_rate=args.baud, autodetect=args.auto_detect
+            )
+        except KeyboardInterrupt:
+            dashboard.log_terminal.print_and_log(
+                "[\u001b[35m*\u001b[0m] Exiting...", message_type="warning"
+            )
+            if dashboard.ser and dashboard.ser.is_open:
+                dashboard.ser.close()
+    else:
+        main_menu(showtime=showtime, autodetect=args.auto_detect)
