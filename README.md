@@ -127,3 +127,8 @@ Internal application logs are written under `Logs_Terminal/` and `main.log`. All
 ## 📄 License
 
 Released under the MIT License.
+
+---
+
+Built by **Kassam Dakhlalah** - Robotics & AI Developer, Dubai UAE. 
+Portfolio: **[kassam-dakhlalah.com](https://kassam-dakhlalah.com)** | [CV](https://kassam-dakhlalah.com/assets/Kassam-Dakhlalah-CV.pdf)
