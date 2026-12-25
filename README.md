@@ -46,6 +46,31 @@ pip install -r requirements.txt
 # or:  pip install pyserial
 ```
 
+## 🔌 Hardware
+
+SeriDash reads anything that shows up as a serial port. Boards with a USB port plug in directly. Devices that only have TX and RX pins need a USB to TTL adapter.
+
+![Arduino, ESP32 and a bare serial device connected to the PC](docs/wiring.png)
+
+### Parts
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="25%"><img src="docs/components/arduino_uno.jpg" width="200" alt="Arduino Uno R3"><br><b>Arduino Uno</b><br>Plugs in directly</td>
+    <td align="center" valign="top" width="25%"><img src="docs/components/esp32.jpg" width="200" alt="ESP32 dev board"><br><b>ESP32 dev board</b><br>Plugs in directly</td>
+    <td align="center" valign="top" width="25%"><img src="docs/components/usb_ttl.jpg" width="200" alt="USB to UART adapter"><br><b>USB to TTL adapter</b><br>For devices with bare TX and RX pins</td>
+    <td align="center" valign="top" width="25%"><img src="docs/components/gps.jpg" width="200" alt="u-blox NEO-6M GPS module"><br><b>GPS module</b><br>Example of such a device, it sends NMEA text</td>
+  </tr>
+</table>
+
+The photos show the type of part, not this exact build. Credits: [docs/CREDITS.md](docs/CREDITS.md).
+
+### Schematic
+
+![Serial device through a USB to TTL adapter](docs/schematic_usb_ttl.svg)
+
+![Boards with a USB port](docs/schematic_boards.svg)
+
 ## 🚀 Usage
 
 ### Interactive (menu-driven)
@@ -112,6 +137,7 @@ Internal application logs are written under `Logs_Terminal/` and `main.log`. All
 * `SeriDash.py` — main application (serial terminal + dashboard logic)
 * `Logger.py` — logging utility
 * `requirements.txt` — Python dependencies
+* `docs/` — wiring picture, schematics and part photos
 * `docs/screenshots/` — place UI screenshots here (referenced from this README)
 
 ## 🧯 Troubleshooting
